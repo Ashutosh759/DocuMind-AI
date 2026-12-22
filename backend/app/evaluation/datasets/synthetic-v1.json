@@ -1,0 +1,29 @@
+{
+  "version": "synthetic-v1",
+  "cases": [
+    {
+      "id": "retention-duration",
+      "question": "How long are records retained?",
+      "expected_answer": "Records are retained for seven years.",
+      "expected_source": "retention-policy.md"
+    },
+    {
+      "id": "leave-approval",
+      "question": "Who approves annual leave?",
+      "expected_answer": "A manager approves annual leave.",
+      "expected_source": "leave-policy.md"
+    },
+    {
+      "id": "archive-location",
+      "question": "Where is the cobalt archive stored?",
+      "expected_answer": "The cobalt archive is stored in the west wing.",
+      "expected_source": "archive-guide.md"
+    },
+    {
+      "id": "unsupported",
+      "question": "Project Zephyr launch date?",
+      "expected_answer": null,
+      "expected_source": null
+    }
+  ]
+}
