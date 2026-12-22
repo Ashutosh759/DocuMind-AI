@@ -32,7 +32,12 @@ The recordings under `demo/.runtime/` are source material. `documind-full-demo.m
 - `documind-showcase.mp4` — approximately 82 seconds for a concise overview.
 - `documind-technical-walkthrough.mp4` — approximately 178 seconds for the broader technical workflow.
 
-All MP4 files remain Git-ignored for now and are intended for separate publication. No external video URL is assigned.
+All MP4 files remain Git-ignored and are not part of Git history. The two edited recordings are published as assets on the [v1.0.0 release](https://github.com/Ashutosh759/DocuMind-AI/releases/tag/v1.0.0):
+
+- [DocuMind AI — Showcase (1m 22s)](https://github.com/Ashutosh759/DocuMind-AI/releases/download/v1.0.0/documind-showcase.mp4)
+- [DocuMind AI — Technical Walkthrough (2m 58s)](https://github.com/Ashutosh759/DocuMind-AI/releases/download/v1.0.0/documind-technical-walkthrough.mp4)
+
+Both recordings show the locally running application.
 
 ## Real-model and evaluation scope
 

@@ -4,6 +4,15 @@ DocuMind AI is a locally validated, production-oriented RAG document intelligenc
 
 > **Scope:** This is a portfolio MVP, not a production multi-user service. The API has no authentication or authorization and must stay private and loopback-bound. The real-model demo used synthetic documents; its evaluation is a small reproducibility check, not a quality benchmark.
 
+## Demonstrations
+
+These recordings show the locally running application:
+
+- [DocuMind AI — Showcase (1m 22s)](https://github.com/Ashutosh759/DocuMind-AI/releases/download/v1.0.0/documind-showcase.mp4)
+- [DocuMind AI — Technical Walkthrough (2m 58s)](https://github.com/Ashutosh759/DocuMind-AI/releases/download/v1.0.0/documind-technical-walkthrough.mp4)
+
+Both videos are attached to the [v1.0.0 release](https://github.com/Ashutosh759/DocuMind-AI/releases/tag/v1.0.0).
+
 ## What it demonstrates
 
 - PDF, DOCX, HTML and Markdown upload and text extraction, with source metadata for citations.
@@ -62,15 +71,6 @@ Selected genuine captures from the local application:
 | ![Recorded retrieval modes and evaluation output](frontend/public/demo/screenshots/retrieval-modes-and-evaluation.png) | ![Mobile workspace overview](frontend/public/demo/screenshots/mobile-overview.png) |
 
 These selected assets under `frontend/public/demo/screenshots/` are the canonical public copies. Local originals and other captures remain in `demo/screenshots/` but are excluded from ordinary commits.
-
-## Demo videos
-
-Two edited local recordings are available in the working tree and are ignored by Git for now:
-
-- `demo/documind-showcase.mp4` — approximately **82 seconds**.
-- `demo/documind-technical-walkthrough.mp4` — approximately **178 seconds**.
-
-They preserve actual application responses, citations and recorded evaluation results. Publication links can be added after the videos are hosted; no external URL is claimed here. The earlier combined export and raw browser captures are preserved locally as source material.
 
 ## Run locally
 
