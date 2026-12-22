@@ -1,0 +1,48 @@
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+*.tsbuildinfo
+
+# Frontend
+node_modules/
+dist/
+.vite/
+
+# Local data and generated artifacts
+data/
+uploads/
+evaluation-results/
+*.log
+demo/local-data/
+demo/.runtime/
+demo/.env
+demo/*.mp4
+demo/*.webm
+demo/*.mov
+
+# Editors and operating systems
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Downloaded model weights and local model caches
+**/models/
+**/model_cache/
+**/model-cache/
+**/.cache/
+
+# Internal agent runtime files
+.github/modernize/.runtime/
