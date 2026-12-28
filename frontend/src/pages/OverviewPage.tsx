@@ -12,6 +12,7 @@ import {
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, errorMessage } from "../api/client";
+import { runtimeConfig } from "../runtime-config";
 import type {
   Conversation,
   DashboardSummary,
@@ -220,9 +221,11 @@ export function OverviewPage() {
             </p>
           </div>
         </div>
-        <Link to="/evaluations" className="shrink-0 text-sm font-medium text-neutral-600 hover:text-black">
-          View evaluation runs <ArrowRight size={15} className="ml-1 inline" />
-        </Link>
+        {!runtimeConfig.hosted && (
+          <Link to="/evaluations" className="shrink-0 text-sm font-medium text-neutral-600 hover:text-black">
+            View evaluation runs <ArrowRight size={15} className="ml-1 inline" />
+          </Link>
+        )}
       </section>
     </>
   );

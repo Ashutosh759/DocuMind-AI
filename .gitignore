@@ -46,3 +46,4 @@ demo/*.mov
 
 # Internal agent runtime files
 .github/modernize/.runtime/
+.rederive/

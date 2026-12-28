@@ -1,7 +1,7 @@
 import { AlertCircle, RefreshCw, RotateCcw, XCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, errorMessage } from "../api/client";
-import type { Document, EvaluationRun, Job } from "../api/types";
+import type { Document, Job } from "../api/types";
 import { useApiResource } from "../hooks/useApiResource";
 import {
   Button,
@@ -13,16 +13,15 @@ import {
   StatusPill,
 } from "../components/ui";
 
-type JobData = { jobs: Job[]; documents: Document[]; evaluations: EvaluationRun[] };
+type JobData = { jobs: Job[]; documents: Document[] };
 
 export function JobsPage() {
   const { data, loading, error, refresh } = useApiResource<JobData>(async () => {
-    const [jobPage, documentPage, evaluationPage] = await Promise.all([
+    const [jobPage, documentPage] = await Promise.all([
       api.jobs(),
       api.documents({ limit: 100 }),
-      api.evaluations(),
     ]);
-    return { jobs: jobPage.items, documents: documentPage.items, evaluations: evaluationPage.items };
+    return { jobs: jobPage.items, documents: documentPage.items };
   });
   const [actionError, setActionError] = useState("");
   const [busyJob, setBusyJob] = useState("");
@@ -39,7 +38,6 @@ export function JobsPage() {
   }, [active, polls, refresh]);
 
   const documentNames = new Map(data?.documents.map((item) => [item.id, item.original_filename]));
-  const evaluationNames = new Map(data?.evaluations.map((item) => [item.id, item.name]));
 
   async function act(job: Job, action: "retry" | "cancel") {
     setBusyJob(job.id);
@@ -61,7 +59,7 @@ export function JobsPage() {
       <PageHeader
         eyebrow="Background processing"
         title="Jobs"
-        description="Track indexing and evaluation work handled by the backend worker."
+        description="Track background work handled by the backend worker."
         action={<Button variant="secondary" onClick={() => { setPolls(0); void refresh(); }}><RefreshCw size={15} /> Refresh</Button>}
       />
       {error && <div className="mb-5"><ErrorNotice message={error} /></div>}
@@ -79,7 +77,7 @@ export function JobsPage() {
               const resource = job.document_id
                 ? documentNames.get(job.document_id) ?? `Document ${job.document_id.slice(0, 8)}`
                 : job.evaluation_run_id
-                  ? evaluationNames.get(job.evaluation_run_id) ?? `Evaluation ${job.evaluation_run_id.slice(0, 8)}`
+                  ? `Evaluation ${job.evaluation_run_id.slice(0, 8)}`
                   : "—";
               return (
                 <div key={job.id} className="grid gap-3 px-4 py-4 md:grid-cols-[minmax(190px,1fr)_minmax(180px,1fr)_120px_100px_140px] md:items-center md:gap-4 md:px-5">
@@ -123,7 +121,7 @@ export function JobsPage() {
         <EmptyState
           icon={<RefreshCw size={19} />}
           title="No jobs yet"
-          description="Index a document or start an evaluation to see background work here."
+          description="Index a document to see background work here."
         />
       )}
       <p className="mt-4 text-xs leading-5 text-neutral-400">

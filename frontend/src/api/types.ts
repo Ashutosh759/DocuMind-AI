@@ -181,6 +181,16 @@ export interface UsageSummary {
   cache_hits: number;
 }
 
+export interface PublicUsageLimits {
+  active_documents: number;
+  max_active_documents: number;
+  max_upload_size_mb: number;
+  max_pdf_pages: number | null;
+  questions_used_today: number;
+  max_questions_per_day: number;
+  document_lifetime_hours: number;
+}
+
 export interface DashboardSummary {
   usage: UsageSummary;
   document_status_counts: Record<string, number>;

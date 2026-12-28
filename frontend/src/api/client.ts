@@ -11,24 +11,13 @@ import type {
   EvaluationRun,
   Job,
   JobList,
+  PublicUsageLimits,
   UsageSummary,
 } from "./types";
+import { getAccessToken } from "../auth/supabase";
+import { runtimeConfig } from "../runtime-config";
 
-function resolveApiBase(): string | null {
-  const configuredBase = import.meta.env.VITE_API_BASE_URL?.trim();
-  if (!configuredBase && import.meta.env.PROD) return null;
-  const url = new URL(
-    configuredBase || "http://127.0.0.1:8000",
-    window.location.origin,
-  );
-  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) {
-    throw new Error("VITE_API_BASE_URL must be an HTTP(S) URL without credentials.");
-  }
-  if (import.meta.env.PROD && url.protocol !== "https:") return null;
-  return `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
-}
-
-export const API_BASE_URL = resolveApiBase();
+export const API_BASE_URL = runtimeConfig.apiBaseUrl;
 
 export class ApiError extends Error {
   constructor(
@@ -42,12 +31,15 @@ export class ApiError extends Error {
 
 function apiUrl(path: string): string {
   if (!API_BASE_URL) {
-    throw new ApiError(
-      "Set VITE_API_BASE_URL to a protected HTTPS API before deploying the frontend.",
-      0,
-    );
+    throw new ApiError(runtimeConfig.error ?? "The backend API URL is not configured.", 0);
   }
   return `${API_BASE_URL}${path}`;
+}
+
+async function authenticatedFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
+  const headers = new Headers(init.headers);
+  if (runtimeConfig.hosted) headers.set("Authorization", `Bearer ${await getAccessToken()}`);
+  return fetch(input, { ...init, headers });
 }
 
 async function request<T>(
@@ -59,7 +51,7 @@ async function request<T>(
     headers.set("Content-Type", "application/json");
   }
   headers.set("Accept", "application/json");
-  const response = await fetch(apiUrl(path), { ...init, headers });
+  const response = await authenticatedFetch(apiUrl(path), { ...init, headers });
   if (!response.ok) {
     const body: unknown = await response.json().catch(() => null);
     const detail =
@@ -86,6 +78,7 @@ export const api = {
   health: () => request<{ status: string }>("/health/ready"),
   dashboard: () => request<DashboardSummary>("/api/v1/dashboard/summary"),
   usage: () => request<UsageSummary>("/api/v1/usage/summary"),
+  usageLimits: () => request<PublicUsageLimits>("/api/v1/usage/limits"),
   documents: (options: {
     search?: string;
     collection_id?: string;
@@ -160,7 +153,7 @@ export const api = {
       `/api/v1/conversations/${id}/messages`,
     ),
   streamMessage: (id: string, question: string, signal: AbortSignal) =>
-    fetch(apiUrl(`/api/v1/conversations/${id}/messages/stream`), {
+    authenticatedFetch(apiUrl(`/api/v1/conversations/${id}/messages/stream`), {
       method: "POST",
       headers: { Accept: "text/event-stream", "Content-Type": "application/json" },
       body: JSON.stringify({ question }),
@@ -184,7 +177,7 @@ export const api = {
       `/api/v1/evaluations/${id}/export?format=json`,
     ),
   downloadEvaluationCsv: async (id: string) => {
-    const response = await fetch(
+    const response = await authenticatedFetch(
       apiUrl(`/api/v1/evaluations/${id}/export?format=csv`),
     );
     if (!response.ok) throw new ApiError("Could not export evaluation CSV", response.status);
@@ -206,5 +199,12 @@ export async function assertResponse(response: Response): Promise<void> {
 }
 
 export function errorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.status === 401) return "Your browser session expired or could not be verified. Reconnect and try again.";
+    if (error.status === 413) return "This document is larger than the 5 MB upload limit.";
+    if (error.status === 429) return "You reached a daily demo limit. Please try again tomorrow.";
+    if (error.status === 404) return "This item was not found. Its document may have expired or been deleted.";
+    if (error.status === 503) return "The backend or hosted AI is waking up or temporarily unavailable. Try again shortly.";
+  }
   return error instanceof Error ? error.message : "Something went wrong.";
 }

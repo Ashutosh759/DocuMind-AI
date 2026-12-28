@@ -73,6 +73,19 @@ select:focus-visible {
   text-align: left;
 }
 
+.documind-turnstile-host {
+  position: fixed;
+  z-index: 100;
+  inset: auto 1rem 1rem;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.documind-turnstile-host > div {
+  pointer-events: auto;
+}
+
 .markdown-content th {
   background: #f5f5f5;
   font-weight: 600;

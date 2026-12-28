@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { api, assertResponse, errorMessage } from "../api/client";
+import { ApiError, api, assertResponse, errorMessage } from "../api/client";
 import type {
   ChatResponse,
   Citation,
@@ -250,8 +250,8 @@ export function ChatPage() {
           setSourcesOpen(Boolean(result.citations.length || result.retrieved_sources.length));
           setStatus("");
         } else if (frame.event === "error") {
-          const value = payload as { detail?: string };
-          throw new Error(value.detail || "The answer stream failed.");
+          const value = payload as { detail?: string; status_code?: number };
+          throw new ApiError(value.detail || "The answer stream failed.", value.status_code ?? 503);
         }
       };
 

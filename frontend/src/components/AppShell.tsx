@@ -18,6 +18,8 @@ import {
 import { useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { api, errorMessage } from "../api/client";
+import type { PublicUsageLimits } from "../api/types";
+import { runtimeConfig } from "../runtime-config";
 import { Button, IconButton } from "./ui";
 
 const links = [
@@ -39,6 +41,8 @@ export function AppShell() {
     "checking",
   );
   const [error, setError] = useState("");
+  const [limits, setLimits] = useState<PublicUsageLimits>();
+  const [limitsUnavailable, setLimitsUnavailable] = useState(false);
   const [creating, setCreating] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
@@ -56,6 +60,18 @@ export function AppShell() {
       );
     };
     check();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!runtimeConfig.hosted) return;
+    let active = true;
+    void api.usageLimits().then(
+      (value) => active && setLimits(value),
+      () => active && setLimitsUnavailable(true),
+    );
     return () => {
       active = false;
     };
@@ -128,7 +144,7 @@ export function AppShell() {
             Workspace
           </p>
         )}
-        {links.map(({ to, label, icon: Icon, end }) => (
+        {links.filter((item) => !runtimeConfig.hosted || item.to !== "/evaluations").map(({ to, label, icon: Icon, end }) => (
           <NavLink
             key={to}
             to={to}
@@ -176,7 +192,7 @@ export function AppShell() {
         {!collapsed ? (
           <div className="flex items-center gap-2 px-2 py-1 text-[11px] text-neutral-400">
             <CircleHelp size={14} />
-            Local workspace · private
+          {runtimeConfig.hosted ? "Anonymous workspace · private" : "Local workspace · private"}
           </div>
         ) : (
           <div className="flex justify-center">
@@ -217,11 +233,11 @@ export function AppShell() {
               <Zap size={14} />
               Document intelligence
             </div>
-            <span className="text-xs text-neutral-400 sm:hidden">Local workspace</span>
+            <span className="text-xs text-neutral-400 sm:hidden">{runtimeConfig.hosted ? "Private workspace" : "Local workspace"}</span>
           </div>
           <div className="flex items-center gap-3">
             <span className="hidden rounded-full border border-neutral-200 px-3 py-1.5 text-xs text-neutral-500 sm:inline-flex">
-              Single-user workspace
+              {runtimeConfig.hosted ? "Anonymous workspace" : "Single-user workspace"}
             </span>
             <span className="flex h-8 w-8 items-center justify-center rounded-full bg-neutral-950 text-xs font-semibold text-white">
               D
@@ -229,6 +245,26 @@ export function AppShell() {
           </div>
         </header>
         <main className="mx-auto w-full max-w-[1500px] px-4 py-6 sm:px-7 sm:py-9 lg:px-10">
+          {runtimeConfig.hosted && (
+            <section aria-label="Public demo information and limits" className="mb-6 rounded-2xl border border-neutral-200 bg-white px-4 py-4 shadow-sm sm:px-5">
+              <div className="flex items-start gap-3">
+                <CircleHelp size={17} className="mt-0.5 shrink-0 text-neutral-500" />
+                <div className="min-w-0">
+                  <h1 className="text-sm font-semibold text-neutral-950">Public portfolio demo · free infrastructure</h1>
+                  <p className="mt-1 text-xs leading-5 text-neutral-600">
+                    Upload only non-sensitive documents. Files are processed by external hosted AI services. Documents become inaccessible after 72 hours and are physically deleted by best-effort scheduled cleanup; deletion is not guaranteed exactly at expiry. Your anonymous workspace is tied to this browser session, so clearing browser data or changing devices may lose access. Cold starts and temporary free-usage restrictions can occur.
+                  </p>
+                  <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-neutral-500">
+                    <span>{limits?.active_documents ?? "—"}/{limits?.max_active_documents ?? 3} active documents</span>
+                    <span>Up to {limits?.max_upload_size_mb ?? 5} MB per file</span>
+                    <span>Up to {limits?.max_pdf_pages ?? 30} PDF pages</span>
+                    <span>{limits ? Math.max(0, limits.max_questions_per_day - limits.questions_used_today) : "—"}/{limits?.max_questions_per_day ?? 5} questions left today</span>
+                  </div>
+                  {limitsUnavailable && <p className="mt-2 text-xs text-neutral-500">Current usage could not be loaded. The backend still enforces the limits.</p>}
+                </div>
+              </div>
+            </section>
+          )}
           {error && (
             <div className="mb-5 flex items-center justify-between rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
               {error}
