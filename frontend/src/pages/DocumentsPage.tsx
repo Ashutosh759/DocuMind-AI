@@ -111,8 +111,7 @@ export function DocumentsPage() {
     setError("");
     setNotice("");
     try {
-      const document = await api.upload(file);
-      refreshLimits();
+      const document = await api.upload(file).finally(refreshLimits);
       setNotice(`${document.original_filename} was extracted and is ready to index.`);
       await load();
       await openDetail(document.id);
@@ -168,8 +167,7 @@ export function DocumentsPage() {
     setBusy(true);
     setError("");
     try {
-      await api.deleteDocument(document.id);
-      refreshLimits();
+      await api.deleteDocument(document.id).finally(refreshLimits);
       if (detail?.id === document.id) setDetail(undefined);
       setNotice("Document deleted.");
       await load();
