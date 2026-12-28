@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
 from app.core.enums import EvaluationStatus
-from app.core.workspace import LocalWorkspaceResolver
+from app.core.workspace import WorkspaceResolver, workspace_resolver_for
 from app.db.repositories.evaluations import EvaluationRepository
 from app.evaluation.dataset import load_evaluation_dataset
 from app.evaluation.metrics import answer_token_f1, retrieval_metrics
@@ -26,13 +26,13 @@ class EvaluationService:
         session: Session,
         *,
         settings: Settings | None = None,
-        workspace_resolver: LocalWorkspaceResolver | None = None,
+        workspace_resolver: WorkspaceResolver | None = None,
         rag_service: RAGService | None = None,
         lease_guard: Callable[[], bool] | None = None,
     ) -> None:
         self.session = session
         self.settings = settings or get_settings()
-        self.workspace_resolver = workspace_resolver or LocalWorkspaceResolver()
+        self.workspace_resolver = workspace_resolver or workspace_resolver_for(self.settings)
         self.rag_service = rag_service
         self.lease_guard = lease_guard
 

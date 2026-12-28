@@ -145,6 +145,7 @@ class Document(TimestampMixin, Base):
         ),
         Index("ix_documents_workspace_status", "workspace_id", "processing_status"),
         Index("ix_documents_workspace_created", "workspace_id", "created_at"),
+        Index("ix_documents_expires_at", "expires_at"),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
@@ -158,6 +159,7 @@ class Document(TimestampMixin, Base):
     file_type: Mapped[str] = mapped_column(String(100), nullable=False)
     file_size: Mapped[int] = mapped_column(Integer, nullable=False)
     storage_path: Mapped[str] = mapped_column(Text, nullable=False)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     processing_status: Mapped[str] = mapped_column(
         String(24),
         nullable=False,
@@ -566,6 +568,24 @@ class UsageEvent(Base):
     message: Mapped[Message | None] = relationship(
         back_populates="usage_events",
         foreign_keys=[message_id],
+    )
+
+
+class DailyUsageCounter(Base):
+    """Atomic user and global demo budgets; keys include metric and UTC day."""
+
+    __tablename__ = "daily_usage_counters"
+    __table_args__ = (
+        CheckConstraint("used_units >= 0", name="used_units_nonnegative"),
+    )
+
+    counter_key: Mapped[str] = mapped_column(String(220), primary_key=True)
+    used_units: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
     )
 
 

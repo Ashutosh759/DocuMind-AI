@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 
 from app.db.models import Chunk, Citation, Document, Message
 from app.db.repositories.base import EntityNotFoundError, ScopedRepository
@@ -40,6 +40,7 @@ class CitationRepository(ScopedRepository):
             select(Document.id).where(
                 Document.id == document_id,
                 Document.workspace_id == self.scope.workspace_id,
+                or_(Document.expires_at.is_(None), Document.expires_at > func.now()),
             )
         )
         if document_exists is None:
@@ -61,9 +62,15 @@ class CitationRepository(ScopedRepository):
     def list_for_message(self, message_id: UUID) -> list[Citation]:
         statement = (
             select(Citation)
+            .join(
+                Document,
+                (Document.id == Citation.document_id)
+                & (Document.workspace_id == Citation.workspace_id),
+            )
             .where(
                 Citation.workspace_id == self.scope.workspace_id,
                 Citation.message_id == message_id,
+                or_(Document.expires_at.is_(None), Document.expires_at > func.now()),
             )
             .order_by(Citation.created_at, Citation.id)
         )

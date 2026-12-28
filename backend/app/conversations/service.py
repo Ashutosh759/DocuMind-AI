@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings, get_settings
 from app.core.enums import MessageRole
 from app.core.scope import WorkspaceScope
-from app.core.workspace import LocalWorkspaceResolver
+from app.core.workspace import WorkspaceResolver, workspace_resolver_for
 from app.db.models import Citation, Conversation, Message
 from app.db.repositories.base import EntityNotFoundError, RepositoryError
 from app.db.repositories.citations import CitationRepository
@@ -64,12 +64,12 @@ class ConversationService:
         session: Session,
         *,
         settings: Settings | None = None,
-        workspace_resolver: LocalWorkspaceResolver | None = None,
+        workspace_resolver: WorkspaceResolver | None = None,
         rag_service_factory: RAGServiceFactory | None = None,
     ) -> None:
         self.session = session
         self.settings = settings or get_settings()
-        self.workspace_resolver = workspace_resolver or LocalWorkspaceResolver()
+        self.workspace_resolver = workspace_resolver or workspace_resolver_for(self.settings)
         self.rag_service_factory = rag_service_factory or (
             lambda db_session: RAGService(db_session, settings=self.settings)
         )

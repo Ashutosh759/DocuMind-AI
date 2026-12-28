@@ -116,6 +116,26 @@ def test_migration_upgrade_and_downgrade_on_dedicated_postgres_database() -> Non
 
         inspector = inspect(engine)
         assert EXPECTED_TABLES <= set(inspector.get_table_names(schema="public"))
+        with engine.connect() as connection:
+            assert connection.execute(
+                text(
+                    "SELECT bool_and(c.relrowsecurity) FROM pg_class c "
+                    "JOIN pg_namespace n ON n.oid = c.relnamespace "
+                    "WHERE n.nspname = 'public' AND c.relname = ANY(:tables)"
+                ),
+                {"tables": list(EXPECTED_TABLES | {"daily_usage_counters"})},
+            ).scalar_one()
+            available_browser_roles = connection.execute(
+                text(
+                    "SELECT rolname FROM pg_roles "
+                    "WHERE rolname IN ('anon', 'authenticated')"
+                )
+            ).scalars().all()
+            for role_name in available_browser_roles:
+                assert not connection.scalar(
+                    text("SELECT has_table_privilege(:role, 'workspaces', 'SELECT')"),
+                    {"role": role_name},
+                )
         chunks_fks = {
             foreign_key["name"]
             for foreign_key in inspector.get_foreign_keys("chunks", schema="public")

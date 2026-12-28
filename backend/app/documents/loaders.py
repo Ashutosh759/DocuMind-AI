@@ -195,6 +195,13 @@ class DocumentLoader:
             reader = PdfReader(BytesIO(data), strict=True)
             if reader.is_encrypted:
                 raise DocumentValidationError("Encrypted PDF files are not supported")
+            if (
+                self.settings.max_pdf_pages is not None
+                and len(reader.pages) > self.settings.max_pdf_pages
+            ):
+                raise DocumentValidationError(
+                    f"PDF exceeds the {self.settings.max_pdf_pages} page limit"
+                )
             pages = [page.extract_text() or "" for page in reader.pages]
         except DocumentValidationError:
             raise

@@ -1,6 +1,7 @@
+from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.sql import Select
 
 from app.core.enums import DocumentProcessingStage, DocumentProcessingStatus
@@ -18,6 +19,7 @@ class DocumentRepository(ScopedRepository):
         file_type: str,
         file_size: int,
         storage_path: str,
+        expires_at=None,
     ) -> Document:
         document = Document(
             workspace_id=self.scope.workspace_id,
@@ -26,6 +28,7 @@ class DocumentRepository(ScopedRepository):
             file_type=file_type,
             file_size=file_size,
             storage_path=storage_path,
+            expires_at=expires_at,
         )
         if document_id is not None:
             document.id = document_id
@@ -38,8 +41,35 @@ class DocumentRepository(ScopedRepository):
             select(Document).where(
                 Document.id == document_id,
                 Document.workspace_id == self.scope.workspace_id,
+                or_(Document.expires_at.is_(None), Document.expires_at > func.now()),
             )
         )
+
+    def get_any(self, document_id: UUID) -> Document | None:
+        return self.session.scalar(
+            select(Document).where(
+                Document.id == document_id,
+                Document.workspace_id == self.scope.workspace_id,
+            )
+        )
+
+    def count_active(self) -> int:
+        return self.session.scalar(
+            select(func.count()).select_from(Document).where(
+                Document.workspace_id == self.scope.workspace_id,
+                or_(Document.expires_at.is_(None), Document.expires_at > func.now()),
+            )
+        ) or 0
+
+    @staticmethod
+    def expired(session, *, limit: int = 100) -> list[Document]:
+        cutoff = datetime.now(UTC)
+        return list(session.scalars(
+            select(Document)
+            .where(Document.expires_at.is_not(None), Document.expires_at <= cutoff)
+            .order_by(Document.expires_at, Document.id)
+            .limit(limit)
+        ))
 
     def list(
         self,
@@ -95,7 +125,8 @@ class DocumentRepository(ScopedRepository):
         search: str | None,
     ) -> Select[tuple[Document]]:
         statement = select(Document).where(
-            Document.workspace_id == self.scope.workspace_id
+            Document.workspace_id == self.scope.workspace_id,
+            or_(Document.expires_at.is_(None), Document.expires_at > func.now()),
         )
         if processing_status is not None:
             statement = statement.where(
@@ -139,7 +170,7 @@ class DocumentRepository(ScopedRepository):
         return document
 
     def delete(self, document_id: UUID) -> bool:
-        document = self.get(document_id)
+        document = self.get_any(document_id)
         if document is None:
             return False
         self.session.delete(document)

@@ -2,7 +2,7 @@ from typing import Any, Sequence
 from uuid import UUID
 from uuid import uuid4
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.enums import DocumentProcessingStatus
@@ -137,6 +137,7 @@ class ChunkRepository(ScopedRepository):
             .where(
                 Chunk.workspace_id == self.scope.workspace_id,
                 Document.processing_status == DocumentProcessingStatus.READY.value,
+                or_(Document.expires_at.is_(None), Document.expires_at > func.now()),
             )
         )
         if document_id is not None:
@@ -184,6 +185,7 @@ class ChunkRepository(ScopedRepository):
                 Chunk.workspace_id == self.scope.workspace_id,
                 Chunk.embedding.is_not(None),
                 Document.processing_status == DocumentProcessingStatus.READY.value,
+                or_(Document.expires_at.is_(None), Document.expires_at > func.now()),
             )
         )
         if document_id is not None:

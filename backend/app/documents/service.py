@@ -1,21 +1,26 @@
+from datetime import UTC, datetime, timedelta
 from typing import BinaryIO
 from uuid import UUID, uuid4
 
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
 from app.core.enums import DocumentProcessingStage, DocumentProcessingStatus
-from app.core.workspace import LocalWorkspaceResolver
+from app.core.workspace import WorkspaceResolver, workspace_resolver_for
+from app.db.models import Workspace
 from app.db.models import Document
 from app.db.repositories.documents import DocumentRepository
+from app.db.repositories.usage import DailyUsageRepository
 from app.documents.loaders import (
     DocumentLoader,
     DocumentValidationError,
     UploadTooLargeError,
 )
 from app.documents.storage import (
+    DocumentStorage,
+    create_document_storage,
     DocumentStorageError,
-    LocalDocumentStorage,
     StagedDeletion,
     StorageCleanupError,
 )
@@ -41,14 +46,14 @@ class DocumentService:
         session: Session,
         *,
         settings: Settings | None = None,
-        workspace_resolver: LocalWorkspaceResolver | None = None,
-        storage: LocalDocumentStorage | None = None,
+        workspace_resolver: WorkspaceResolver | None = None,
+        storage: DocumentStorage | None = None,
         loader: DocumentLoader | None = None,
     ) -> None:
         self.session = session
         self.settings = settings or get_settings()
-        self.workspace_resolver = workspace_resolver or LocalWorkspaceResolver()
-        self.storage = storage or LocalDocumentStorage(self.settings)
+        self.workspace_resolver = workspace_resolver or workspace_resolver_for(self.settings)
+        self.storage = storage or create_document_storage(self.settings)
         self.loader = loader or DocumentLoader(self.settings)
 
     def upload(
@@ -64,8 +69,40 @@ class DocumentService:
         try:
             with self.session.begin():
                 scope = self.workspace_resolver.resolve(self.session)
+                if self.settings.runtime_mode == "hosted_demo":
+                    self.session.scalar(
+                        select(Workspace)
+                        .where(Workspace.id == scope.workspace_id)
+                        .with_for_update()
+                    )
+                    if DocumentRepository(self.session, scope).count_active() >= self.settings.max_active_documents:
+                        raise DocumentValidationError(
+                            f"A workspace may have at most {self.settings.max_active_documents} active documents"
+                        )
                 data = self._read_limited(stream)
                 validated = self.loader.validate_metadata(filename, content_type)
+                if self.settings.runtime_mode == "hosted_demo":
+                    day = datetime.now(UTC).date().isoformat()
+                    usage = DailyUsageRepository(self.session)
+                    usage.reserve(
+                        f"global:uploads:{day}",
+                        1,
+                        self.settings.global_daily_upload_count,
+                    )
+                    usage.reserve(
+                        f"global:upload_bytes:{day}",
+                        len(data),
+                        self.settings.global_daily_upload_bytes,
+                    )
+                    stored_bytes = self.session.scalar(
+                        select(func.coalesce(func.sum(Document.file_size), 0))
+                    ) or 0
+                    usage.reserve(
+                        "global:stored_document_bytes",
+                        len(data),
+                        self.settings.global_active_document_bytes_limit,
+                        initial_units=int(stored_bytes),
+                    )
                 document_id = uuid4()
                 relative_path = self.storage.save_original(
                     workspace_id=scope.workspace_id,
@@ -81,6 +118,11 @@ class DocumentService:
                     file_type=validated.media_type,
                     file_size=len(data),
                     storage_path=relative_path,
+                    expires_at=(
+                        datetime.now(UTC) + timedelta(hours=self.settings.document_lifetime_hours)
+                        if self.settings.runtime_mode == "hosted_demo"
+                        else None
+                    ),
                 )
                 repository.set_processing_state(
                     document.id,
@@ -174,10 +216,14 @@ class DocumentService:
                 with self.session.begin():
                     scope = self.workspace_resolver.resolve(self.session)
                     repository = DocumentRepository(self.session, scope)
-                    document = repository.get(document_id)
+                    document = repository.get_any(document_id)
                     if document is None:
                         raise DocumentNotFoundError("Document not found")
                     deletion = self.storage.stage_delete(document.storage_path)
+                    if self.settings.runtime_mode == "hosted_demo":
+                        DailyUsageRepository(self.session).release(
+                            "global:stored_document_bytes", document.file_size
+                        )
                     if not repository.delete(document_id):
                         raise DocumentNotFoundError("Document not found")
             except Exception:
@@ -192,6 +238,31 @@ class DocumentService:
         if deletion is None:
             raise StorageCleanupError("Document files were not staged for deletion")
         self.storage.finalize_deletion(deletion)
+
+    def cleanup_expired(self, *, limit: int = 100) -> int:
+        if self.settings.runtime_mode != "hosted_demo":
+            return 0
+        self.session.rollback()
+        with self.session.begin():
+            documents = DocumentRepository.expired(self.session, limit=limit)
+            targets = [(document.workspace_id, document.id) for document in documents]
+        removed = 0
+        for workspace_id, document_id in targets:
+            from app.core.scope import WorkspaceScope
+            from app.core.workspace import FixedWorkspaceResolver
+
+            self.workspace_resolver = FixedWorkspaceResolver(
+                WorkspaceScope(workspace_id=workspace_id)
+            )
+            try:
+                self.delete(document_id)
+            except DocumentNotFoundError:
+                continue
+            removed += 1
+        cleanup_staged = getattr(self.storage, "cleanup_staged", None)
+        if cleanup_staged is not None:
+            cleanup_staged(limit=100)
+        return removed
 
     def _read_limited(self, stream: BinaryIO) -> bytes:
         max_bytes = self.settings.max_upload_size_mb * 1024 * 1024

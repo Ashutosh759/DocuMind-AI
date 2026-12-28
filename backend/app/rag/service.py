@@ -3,6 +3,7 @@ import json
 import logging
 import re
 from time import perf_counter
+from datetime import UTC, datetime
 from collections.abc import Iterator, Sequence
 from typing import Literal
 from uuid import UUID
@@ -17,7 +18,7 @@ from app.cache.embeddings import (
 from app.observability import tracer_for
 from app.core.config import Settings, get_settings
 from app.core.scope import WorkspaceScope
-from app.core.workspace import LocalWorkspaceResolver
+from app.core.workspace import WorkspaceResolver, workspace_resolver_for
 from app.db.repositories.chunks import (
     BM25CorpusLimitError,
     ChunkRepository,
@@ -25,11 +26,11 @@ from app.db.repositories.chunks import (
 )
 from app.db.repositories.collections import CollectionRepository
 from app.db.repositories.documents import DocumentRepository
-from app.db.repositories.usage import UsageRepository
+from app.db.repositories.usage import DailyUsageRepository, UsageRepository
 from app.embeddings.providers import (
     EmbeddingError,
     EmbeddingProvider,
-    SentenceTransformerEmbeddings,
+    create_embedding_provider,
     validate_embeddings,
 )
 from app.generation.context import (
@@ -146,7 +147,7 @@ class RAGService:
         embeddings: EmbeddingProvider | None = None,
         generation_provider: GenerationProvider | None = None,
         reranker: Reranker | None = None,
-        workspace_resolver: LocalWorkspaceResolver | None = None,
+        workspace_resolver: WorkspaceResolver | None = None,
         lexical_retriever: BM25Retriever | None = None,
         vector_retriever: VectorRetriever | None = None,
         context_builder: ContextBuilder | None = None,
@@ -154,7 +155,7 @@ class RAGService:
     ) -> None:
         self.session = session
         self.settings = settings or get_settings()
-        self.embeddings = embeddings or SentenceTransformerEmbeddings(self.settings)
+        self.embeddings = embeddings or create_embedding_provider(self.settings)
         if self.embeddings.dimensions != self.settings.embedding_dimensions:
             raise EmbeddingError(
                 "Embedding provider dimensions do not match configured database dimensions"
@@ -169,7 +170,7 @@ class RAGService:
         if self.settings.llm_provider == "mock" and generation_provider is None:
             self.generation_provider = MockGenerationProvider()
         self.reranker = reranker or SentenceTransformerCrossEncoder(self.settings)
-        self.workspace_resolver = workspace_resolver or LocalWorkspaceResolver()
+        self.workspace_resolver = workspace_resolver or workspace_resolver_for(self.settings)
         self.context_builder = context_builder or ContextBuilder(
             context_token_budget=self.settings.context_token_budget,
             output_token_budget=self.settings.generation_max_output_tokens,
@@ -191,6 +192,8 @@ class RAGService:
         history: Sequence[ConversationTurn] = (),
         persist_usage: bool = True,
     ) -> RAGResult:
+        scope = self.workspace_resolver.resolve(self.session)
+        self._reserve_hosted_usage(scope.workspace_id, question, reserve_question=True)
         prepared = self._prepare(
             question,
             collection_id=collection_id,
@@ -241,6 +244,8 @@ class RAGService:
         top_k: int | None = None,
         history: Sequence[ConversationTurn] = (),
     ) -> Iterator[RAGStreamUpdate]:
+        scope = self.workspace_resolver.resolve(self.session)
+        self._reserve_hosted_usage(scope.workspace_id, question, reserve_question=True)
         yield RAGStreamUpdate(event="status", status="retrieving")
         prepared = self._prepare(
             question,
@@ -299,6 +304,8 @@ class RAGService:
         candidate_count: int | None = None,
         top_k: int | None = None,
     ) -> tuple[ValidatedCitation, ...]:
+        scope = self.workspace_resolver.resolve(self.session)
+        self._reserve_hosted_usage(scope.workspace_id, question, reserve_question=False)
         prepared = self._prepare(
             question,
             collection_id=collection_id,
@@ -313,6 +320,33 @@ class RAGService:
             for source in prepared.context.sources
             if source.source_id in prepared.source_by_id
         )
+
+    def _reserve_hosted_usage(
+        self, workspace_id: UUID, question: str, *, reserve_question: bool
+    ) -> None:
+        if self.settings.runtime_mode != "hosted_demo":
+            return
+        day = datetime.now(UTC).date().isoformat()
+        self.session.rollback()
+        with self.session.begin():
+            repository = DailyUsageRepository(self.session)
+            if reserve_question:
+                repository.reserve(
+                    f"workspace:{workspace_id}:questions:{day}",
+                    1,
+                    self.settings.max_questions_per_workspace_per_day,
+                )
+            estimated_units = min(
+                self.settings.global_daily_inference_budget,
+                max(1, len(question.encode("utf-8")) // 3)
+                + self.settings.context_token_budget
+                + self.settings.generation_max_output_tokens,
+            )
+            repository.reserve(
+                f"global:inference:{day}",
+                estimated_units,
+                self.settings.global_daily_inference_budget,
+            )
 
     def _prepare(
         self,
@@ -461,7 +495,12 @@ class RAGService:
         else:
             candidates = vector_results if mode == "vector" else lexical_results
 
-        should_rerank = self.settings.reranker_enabled if rerank is None else rerank
+        if self.settings.runtime_mode == "hosted_demo":
+            should_rerank = False
+        elif rerank is None:
+            should_rerank = self.settings.reranker_enabled
+        else:
+            should_rerank = rerank
         fallback_used = False
         if should_rerank and candidates:
             rerank_started = perf_counter()

@@ -8,6 +8,7 @@ from pydantic import (
     PostgresDsn,
     SecretStr,
     TypeAdapter,
+    ValidationInfo,
     field_validator,
     model_validator,
 )
@@ -30,6 +31,9 @@ class Settings(BaseSettings):
     )
 
     database_url: PostgresDsn = _DEFAULT_DATABASE_URL
+    runtime_mode: Literal["local", "hosted_demo"] = "local"
+    embedding_provider: Literal["local", "cloudflare"] = "local"
+    storage_backend: Literal["local", "supabase"] = "local"
     db_pool_size: int = Field(default=5, ge=1)
     db_max_overflow: int = Field(default=10, ge=0)
     db_pool_timeout_seconds: float = Field(default=30, gt=0)
@@ -42,7 +46,24 @@ class Settings(BaseSettings):
         le=2000,
     )
     max_upload_size_mb: int = Field(default=20, ge=1, le=1024)
+    max_pdf_pages: int | None = Field(default=None, ge=1, le=10000)
+    max_active_documents: int = Field(default=3, ge=1, le=100)
+    max_questions_per_workspace_per_day: int = Field(default=5, ge=1, le=1000)
+    document_lifetime_hours: int = Field(default=72, ge=1, le=720)
+    global_daily_inference_budget: int = Field(default=50000, ge=1)
+    global_daily_upload_count: int = Field(default=5, ge=1)
+    global_daily_upload_bytes: int = Field(default=25 * 1024 * 1024, ge=1)
+    global_active_document_bytes_limit: int = Field(default=500 * 1024 * 1024, ge=1)
     upload_storage_path: Path = Path("./data/uploads")
+    supabase_url: str | None = None
+    supabase_service_role_key: SecretStr | None = None
+    supabase_storage_bucket: str = "documind-private"
+    supabase_jwks_url: str | None = None
+    supabase_jwt_issuer: str | None = None
+    cleanup_secret: SecretStr | None = None
+    cloudflare_account_id: str | None = None
+    cloudflare_api_token: SecretStr | None = None
+    job_worker_enabled: bool = False
     allowed_document_extensions: tuple[str, ...] = (
         ".pdf",
         ".docx",
@@ -108,6 +129,23 @@ class Settings(BaseSettings):
             raise ValueError("DATABASE_URL must use the postgresql+psycopg driver")
         return value
 
+    @field_validator("supabase_url", "supabase_jwks_url", "supabase_jwt_issuer")
+    @classmethod
+    def validate_optional_https_url(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        parsed = urlsplit(value)
+        if (
+            parsed.scheme != "https"
+            or not parsed.hostname
+            or parsed.username
+            or parsed.password
+            or parsed.query
+            or parsed.fragment
+        ):
+            raise ValueError("Hosted Supabase URLs must be HTTPS URLs without credentials")
+        return value.rstrip("/")
+
     @field_validator("embedding_model")
     @classmethod
     def require_embedding_model(cls, value: str) -> str:
@@ -155,14 +193,21 @@ class Settings(BaseSettings):
 
     @field_validator("cors_allowed_origins")
     @classmethod
-    def validate_cors_origins(cls, values: tuple[str, ...]) -> tuple[str, ...]:
+    def validate_cors_origins(
+        cls, values: tuple[str, ...], info: ValidationInfo
+    ) -> tuple[str, ...]:
         normalized = tuple(value.strip().rstrip("/") for value in values)
         for value in normalized:
             parsed = urlsplit(value)
             if (
                 parsed.scheme not in {"http", "https"}
-                or parsed.hostname not in {"localhost", "127.0.0.1"}
-                or parsed.port is None
+                or (
+                    info.data.get("runtime_mode", "local") == "local"
+                    and (
+                        parsed.hostname not in {"localhost", "127.0.0.1"}
+                        or parsed.port is None
+                    )
+                )
                 or parsed.username
                 or parsed.password
                 or parsed.path
@@ -170,7 +215,7 @@ class Settings(BaseSettings):
                 or parsed.fragment
             ):
                 raise ValueError(
-                    "CORS_ALLOWED_ORIGINS must contain explicit loopback development origins"
+                    "CORS_ALLOWED_ORIGINS must contain explicit origins without paths"
                 )
         if len(set(normalized)) != len(normalized):
             raise ValueError("CORS_ALLOWED_ORIGINS must not contain duplicates")
@@ -237,6 +282,93 @@ class Settings(BaseSettings):
             raise ValueError(
                 "OTEL_EXPORTER_OTLP_ENDPOINT is required when OTEL_ENABLED is true"
             )
+        if self.runtime_mode == "hosted_demo":
+            database_host = self.database_url.hosts()[0]["host"]
+            if database_host in {"localhost", "127.0.0.1", "::1"}:
+                raise ValueError("Hosted mode requires a remote DATABASE_URL")
+            if self.db_pool_size > 2 or self.db_max_overflow != 0:
+                raise ValueError(
+                    "Hosted mode requires DB_POOL_SIZE <= 2 and DB_MAX_OVERFLOW=0"
+                )
+            if self.storage_backend != "supabase":
+                raise ValueError("Hosted mode requires STORAGE_BACKEND=supabase")
+            if not self.supabase_url or not self.supabase_service_role_key:
+                raise ValueError(
+                    "Hosted mode requires SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY"
+                )
+            if not self.supabase_storage_bucket.strip():
+                raise ValueError("SUPABASE_STORAGE_BUCKET must not be empty")
+            if not self.cleanup_secret:
+                raise ValueError("Hosted mode requires CLEANUP_SECRET")
+            if self.embedding_provider != "cloudflare":
+                raise ValueError("Hosted mode requires EMBEDDING_PROVIDER=cloudflare")
+            if not self.cloudflare_account_id or not self.cloudflare_api_token:
+                raise ValueError(
+                    "Hosted mode requires CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN"
+                )
+            if self.embedding_model != "@cf/baai/bge-small-en-v1.5":
+                raise ValueError(
+                    "Hosted mode requires @cf/baai/bge-small-en-v1.5 for indexing and queries"
+                )
+            if self.embedding_dimensions != 384:
+                raise ValueError("Hosted BGE embeddings require 384 dimensions")
+            if self.chunk_size_tokens > 100 or self.chunk_overlap_tokens > 20:
+                raise ValueError(
+                    "Hosted chunks must use at most 100 estimated tokens and 20 overlap tokens"
+                )
+            if self.embedding_batch_size > 16 or self.max_document_chunks > 500:
+                raise ValueError(
+                    "Hosted embedding batches and document chunk counts exceed the public limits"
+                )
+            if self.llm_provider != "openai_compatible":
+                raise ValueError("Hosted mode requires the OpenAI-compatible LLM provider")
+            if not self.llm_base_url or not self.llm_model:
+                raise ValueError("Hosted mode requires LLM_BASE_URL and LLM_MODEL")
+            expected_llm_url = (
+                "https://api.cloudflare.com/client/v4/accounts/"
+                f"{self.cloudflare_account_id}/ai/v1"
+            )
+            if self.llm_base_url.rstrip("/") != expected_llm_url:
+                raise ValueError("Hosted mode must use the configured Cloudflare AI endpoint")
+            if self.llm_model != "@cf/google/gemma-4-26b-a4b-it":
+                raise ValueError(
+                    "Hosted mode requires the reviewed Gemma 4 Workers AI model"
+                )
+            if self.generation_max_output_tokens > 512:
+                raise ValueError("Hosted output is limited to 512 tokens")
+            if self.max_upload_size_mb > 5:
+                raise ValueError("Hosted uploads are limited to 5 MB")
+            if self.max_pdf_pages != 30:
+                raise ValueError("Hosted PDFs are limited to 30 pages")
+            if self.document_lifetime_hours != 72:
+                raise ValueError("Hosted documents must expire after 72 hours")
+            if not self.job_worker_enabled:
+                raise ValueError("Hosted mode requires the in-process job worker")
+            if self.reranker_enabled or self.redis_url is not None:
+                raise ValueError("Hosted mode requires reranking and Redis to be disabled")
+            if self.context_token_budget > 2000:
+                raise ValueError("Hosted context budget must not exceed 2000 tokens")
+            if self.max_active_documents != 3:
+                raise ValueError("Hosted workspaces are limited to 3 active documents")
+            if self.max_questions_per_workspace_per_day != 5:
+                raise ValueError("Hosted workspaces are limited to 5 questions per day")
+            if (
+                len(self.cors_allowed_origins) != 1
+                or not self.cors_allowed_origins[0].startswith("https://")
+            ):
+                raise ValueError("Hosted mode requires exactly one HTTPS CORS origin")
+            if not self.supabase_jwks_url:
+                object.__setattr__(
+                    self,
+                    "supabase_jwks_url",
+                    f"{self.supabase_url}/auth/v1/.well-known/jwks.json",
+                )
+            if not self.supabase_jwt_issuer:
+                object.__setattr__(
+                    self,
+                    "supabase_jwt_issuer",
+                    f"{self.supabase_url}/auth/v1",
+                )
         return self
 
 

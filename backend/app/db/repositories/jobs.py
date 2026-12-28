@@ -156,12 +156,17 @@ class JobRepository(ScopedRepository):
         )
         return list(self.session.scalars(statement))
 
-    def claim_next(self, *, worker_id: str, lease_seconds: int) -> BackgroundJob | None:
+    def claim_next(
+        self, *, worker_id: str, lease_seconds: int, global_claim: bool = False
+    ) -> BackgroundJob | None:
         now = datetime.now(UTC)
+        workspace_filter = [] if global_claim else [
+            BackgroundJob.workspace_id == self.scope.workspace_id
+        ]
         self.session.execute(
             update(BackgroundJob)
             .where(
-                BackgroundJob.workspace_id == self.scope.workspace_id,
+                *workspace_filter,
                 BackgroundJob.attempt_count >= BackgroundJob.max_attempts,
                 or_(
                     and_(
@@ -186,7 +191,7 @@ class JobRepository(ScopedRepository):
         statement = (
             select(BackgroundJob)
             .where(
-                BackgroundJob.workspace_id == self.scope.workspace_id,
+                *workspace_filter,
                 or_(
                     and_(
                         BackgroundJob.status == JobStatus.QUEUED.value,

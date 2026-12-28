@@ -6,6 +6,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_session
+from app.core.config import Settings
 from app.collections.schemas import (
     CollectionCreateRequest,
     CollectionDetailResponse,
@@ -21,9 +22,11 @@ router = APIRouter(prefix="/collections", tags=["collections"])
 
 
 def get_collection_service(
+    request: Request,
     session: Annotated[Session, Depends(get_session)],
 ) -> CollectionService:
-    return CollectionService(session)
+    settings: Settings = request.app.state.settings
+    return CollectionService(session, settings=settings)
 
 
 @router.post("", response_model=CollectionResponse, status_code=201)

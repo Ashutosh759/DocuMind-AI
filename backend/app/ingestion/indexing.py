@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from time import perf_counter
 from collections.abc import Callable
+from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -8,15 +9,16 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings, get_settings
 from app.core.enums import DocumentProcessingStage, DocumentProcessingStatus
 from app.core.scope import WorkspaceScope
-from app.core.workspace import LocalWorkspaceResolver
+from app.core.workspace import WorkspaceResolver, workspace_resolver_for
 from app.db.models import Document
 from app.db.repositories.chunks import ChunkRepository
 from app.db.repositories.documents import DocumentRepository
-from app.documents.storage import LocalDocumentStorage
+from app.db.repositories.usage import DailyUsageRepository
+from app.documents.storage import DocumentStorage, create_document_storage
 from app.embeddings.providers import (
     EmbeddingError,
     EmbeddingProvider,
-    SentenceTransformerEmbeddings,
+    create_embedding_provider,
     validate_embeddings,
 )
 from app.ingestion.chunking import ChunkInput, DocumentChunker
@@ -54,16 +56,16 @@ class DocumentIndexingService:
         embeddings: EmbeddingProvider | None = None,
         *,
         settings: Settings | None = None,
-        workspace_resolver: LocalWorkspaceResolver | None = None,
-        storage: LocalDocumentStorage | None = None,
+        workspace_resolver: WorkspaceResolver | None = None,
+        storage: DocumentStorage | None = None,
         chunker: DocumentChunker | None = None,
         lease_guard: Callable[[], bool] | None = None,
     ) -> None:
         self.session = session
         self.settings = settings or get_settings()
-        self.embeddings = embeddings or SentenceTransformerEmbeddings(self.settings)
-        self.workspace_resolver = workspace_resolver or LocalWorkspaceResolver()
-        self.storage = storage or LocalDocumentStorage(self.settings)
+        self.embeddings = embeddings or create_embedding_provider(self.settings)
+        self.workspace_resolver = workspace_resolver or workspace_resolver_for(self.settings)
+        self.storage = storage or create_document_storage(self.settings)
         self.chunker = chunker or DocumentChunker(
             chunk_size_tokens=self.settings.chunk_size_tokens,
             chunk_overlap_tokens=self.settings.chunk_overlap_tokens,
@@ -104,6 +106,15 @@ class DocumentIndexingService:
                     document.id,
                     DocumentProcessingStage.GENERATING_EMBEDDINGS,
                 )
+                if self.settings.runtime_mode == "hosted_demo":
+                    day = datetime.now(UTC).date().isoformat()
+                    units = sum(chunk.token_count for chunk in chunks)
+                    with self.session.begin():
+                        DailyUsageRepository(self.session).reserve(
+                            f"global:inference:{day}",
+                            max(1, units),
+                            self.settings.global_daily_inference_budget,
+                        )
                 with self.tracer.start_as_current_span(
                     "ingestion.generate_embeddings"
                 ):

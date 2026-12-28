@@ -185,7 +185,7 @@ class OpenAICompatibleProvider:
         }
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         headers = {"Content-Type": "application/json"}
-        api_key = self.settings.llm_api_key
+        api_key = self.settings.cloudflare_api_token if self.settings.runtime_mode == "hosted_demo" else self.settings.llm_api_key
         if isinstance(api_key, SecretStr):
             api_key = api_key.get_secret_value()
         if api_key:
@@ -253,7 +253,7 @@ class OpenAICompatibleProvider:
             "stream_options": {"include_usage": True},
         }
         headers = {"Content-Type": "application/json"}
-        api_key = self.settings.llm_api_key
+        api_key = self.settings.cloudflare_api_token if self.settings.runtime_mode == "hosted_demo" else self.settings.llm_api_key
         if isinstance(api_key, SecretStr):
             api_key = api_key.get_secret_value()
         if api_key:

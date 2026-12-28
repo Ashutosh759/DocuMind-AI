@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
 from app.core.enums import DocumentProcessingStage, DocumentProcessingStatus
-from app.core.workspace import LocalWorkspaceResolver
+from app.core.workspace import WorkspaceResolver, workspace_resolver_for
 from app.db.models import BackgroundJob
 from app.db.repositories.base import EntityNotFoundError
 from app.db.repositories.documents import DocumentRepository
@@ -21,11 +21,11 @@ class JobService:
         session: Session,
         *,
         settings: Settings | None = None,
-        workspace_resolver: LocalWorkspaceResolver | None = None,
+        workspace_resolver: WorkspaceResolver | None = None,
     ) -> None:
         self.session = session
         self.settings = settings or get_settings()
-        self.workspace_resolver = workspace_resolver or LocalWorkspaceResolver()
+        self.workspace_resolver = workspace_resolver or workspace_resolver_for(self.settings)
 
     def enqueue_document_index(self, document_id: UUID) -> BackgroundJob:
         try:

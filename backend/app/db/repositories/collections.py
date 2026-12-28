@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 
 from app.db.models import Collection, CollectionDocument, Document
 from app.db.repositories.base import EntityNotFoundError, ScopedRepository
@@ -71,6 +71,7 @@ class CollectionRepository(ScopedRepository):
             select(Document).where(
                 Document.id == document_id,
                 Document.workspace_id == self.scope.workspace_id,
+                or_(Document.expires_at.is_(None), Document.expires_at > func.now()),
             )
         )
         if document is None:
@@ -112,6 +113,7 @@ class CollectionRepository(ScopedRepository):
                 CollectionDocument.workspace_id == self.scope.workspace_id,
                 CollectionDocument.collection_id == collection_id,
                 Document.workspace_id == self.scope.workspace_id,
+                or_(Document.expires_at.is_(None), Document.expires_at > func.now()),
             )
             .order_by(Document.created_at, Document.id)
         )

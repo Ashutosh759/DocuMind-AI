@@ -5,7 +5,8 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from app.core.scope import WorkspaceScope
-from app.core.workspace import LocalWorkspaceResolver
+from app.core.config import Settings, get_settings
+from app.core.workspace import WorkspaceResolver, workspace_resolver_for
 from app.db.models import Collection, CollectionDocument, Document
 from app.db.repositories.base import EntityNotFoundError
 from app.db.repositories.collections import CollectionRepository
@@ -21,10 +22,12 @@ class CollectionService:
         self,
         session: Session,
         *,
-        workspace_resolver: LocalWorkspaceResolver | None = None,
+        settings: Settings | None = None,
+        workspace_resolver: WorkspaceResolver | None = None,
     ) -> None:
         self.session = session
-        self.workspace_resolver = workspace_resolver or LocalWorkspaceResolver()
+        self.settings = settings or get_settings()
+        self.workspace_resolver = workspace_resolver or workspace_resolver_for(self.settings)
 
     def create(self, *, name: str, description: str | None) -> Collection:
         with self.session.begin():

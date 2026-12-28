@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, FastAPI, Request, Response
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.orm import Session
@@ -16,7 +16,7 @@ from app.db.repositories.evaluations import EvaluationRepository
 from app.db.repositories.jobs import JobRepository
 from app.evaluation.dataset import load_evaluation_dataset
 from app.evaluation.service import EvaluationRunError
-from app.core.workspace import LocalWorkspaceResolver
+from app.core.workspace import workspace_resolver_for
 
 router = APIRouter(prefix="/evaluations", tags=["evaluation"])
 
@@ -74,7 +74,9 @@ def create_evaluation(
     request: Request,
 ) -> EvaluationRunResponse:
     settings: Settings = request.app.state.settings
-    scope = LocalWorkspaceResolver().resolve(session)
+    if settings.runtime_mode == "hosted_demo":
+        raise HTTPException(status_code=404, detail="Evaluation runs are unavailable in public demo mode")
+    scope = workspace_resolver_for(settings).resolve(session)
     session.rollback()
     with session.begin():
         evaluation = EvaluationRepository(session, scope).create_run(
@@ -98,9 +100,10 @@ def create_evaluation(
 
 @router.get("", response_model=EvaluationRunListResponse)
 def list_evaluations(
+    request: Request,
     session: Annotated[Session, Depends(get_session)],
 ) -> EvaluationRunListResponse:
-    scope = LocalWorkspaceResolver().resolve(session)
+    scope = workspace_resolver_for(request.app.state.settings).resolve(session)
     runs = EvaluationRepository(session, scope).list_runs()
     return EvaluationRunListResponse(
         items=[EvaluationRunResponse.model_validate(run) for run in runs]
@@ -110,9 +113,10 @@ def list_evaluations(
 @router.get("/{run_id}", response_model=EvaluationRunResponse)
 def get_evaluation(
     run_id: UUID,
+    request: Request,
     session: Annotated[Session, Depends(get_session)],
 ) -> EvaluationRunResponse:
-    scope = LocalWorkspaceResolver().resolve(session)
+    scope = workspace_resolver_for(request.app.state.settings).resolve(session)
     run = EvaluationRepository(session, scope).get_run(run_id)
     if run is None:
         raise EvaluationRunError("Evaluation run not found")
@@ -122,12 +126,13 @@ def get_evaluation(
 @router.get("/{run_id}/export")
 def export_evaluation(
     run_id: UUID,
+    request: Request,
     session: Annotated[Session, Depends(get_session)],
     format: Literal["json", "csv"] = "json",
 ) -> Response:
     from app.evaluation.service import EvaluationService
 
-    run, rows = EvaluationService(session).export(run_id)
+    run, rows = EvaluationService(session, settings=request.app.state.settings).export(run_id)
     if format == "json":
         return JSONResponse(content={"run": run, "results": rows})
     output = io.StringIO(newline="")
