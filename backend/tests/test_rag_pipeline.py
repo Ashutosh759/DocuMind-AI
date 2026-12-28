@@ -250,3 +250,40 @@ def test_reranker_failure_uses_configured_retrieval_fallback(session) -> None:
 
     assert result.reranker_fallback
     assert result.citations
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+@pytest.mark.parametrize("project", ["Orchid", "Zephyr"])
+def test_hosted_citation_instruction_keeps_project_guard(session, streaming, project):
+    from app.core.workspace import FixedWorkspaceResolver
+    from tests.test_public_hosted import hosted_settings
+
+    ensure_default_workspace(session)
+    document = _create_ready_document(
+        session,
+        "The Project Orchid team chose Harbor Room 17 for the prototype review "
+        "on 14 March 2027. The review starts at 10 AM.",
+    )
+    session.commit()
+    generation = MockGenerationProvider(
+        answer='{"answer":"Harbor Room 17, 14 March 2027 at 10 AM [S1]","citations":["S1"]}'
+    )
+    service = RAGService(
+        session,
+        settings=hosted_settings(),
+        embeddings=MockEmbeddings(),
+        generation_provider=generation,
+        workspace_resolver=FixedWorkspaceResolver(WorkspaceScope(workspace_id=LOCAL_WORKSPACE_ID)),
+    )
+    question = f"Where and when is the Project {project} prototype review? Cite the memo."
+    if streaming:
+        result = list(service.stream_answer(question, retrieval_mode="bm25"))[-1].result
+    else:
+        result = service.answer(question, retrieval_mode="bm25")
+    assert result is not None and result.retrieved_sources
+    if project == "Orchid":
+        assert not result.insufficient_evidence
+        assert result.citations[0].document_id == document.id
+    else:
+        assert result.insufficient_evidence and not result.citations
+        assert generation.calls == 0

@@ -594,12 +594,19 @@ class RAGService:
             cache_hit=prepared.cache_hit,
         )
 
-    @staticmethod
     def _has_unmatched_named_entity(
+        self,
         question: str,
         sources: Sequence[ContextSource],
     ) -> bool:
         """Abstain when a capitalized name in the question is absent from evidence."""
+        if self.settings.runtime_mode == "hosted_demo":
+            # Ignore the imperative verb only, retaining any names in its object.
+            question = re.sub(
+                r"(^|[.!?]\s+)Cite(?=\s+(?:the|your|a|an|sources?|evidence)\b)",
+                r"\1cite",
+                question,
+            )
         names = {
             token.casefold()
             for token in re.findall(r"\b[A-Z][a-z][A-Za-z0-9-]*\b", question)
