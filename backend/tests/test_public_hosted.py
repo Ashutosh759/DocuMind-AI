@@ -398,3 +398,64 @@ def test_hosted_worker_claims_renews_and_completes_for_owner(engine, session, mo
     session.refresh(job)
     assert job.status == "succeeded"
     assert job.workspace_id == owner.id
+
+
+@pytest.mark.parametrize("listing", [b"[]", b'[{"name":"doc.extracted.txt"}]', b"{}", b"bad", None])
+def test_hosted_delete_checks_optional_objects_and_restores_on_error(listing):
+    moves = []
+    searches = []
+
+    def opener(request, timeout):
+        body = json.loads(request.data)
+        if "/object/list/" in request.full_url:
+            assert body["prefix"] == "workspace"
+            searches.append(body["search"])
+            if listing is None:
+                raise HTTPError(request.full_url, 403, "denied", {}, BytesIO())
+            return _Response(listing)
+        source = body["sourceKey"]
+        moves.append(source)
+        if source.endswith((".txt", ".json")):
+            raise HTTPError(request.full_url, 400, "rejected", {}, BytesIO())
+        return _Response(b"{}")
+
+    storage = SupabaseDocumentStorage(hosted_settings(), opener=opener)
+    if listing == b"[]":
+        deletion = storage.stage_delete("workspace/doc.pdf")
+        assert [key for key, _ in deletion.moved_files] == ["workspace/doc.pdf"]
+        assert searches == ["doc.extracted.txt", "doc.sources.json"]
+    else:
+        with pytest.raises(DocumentStorageError):
+            storage.stage_delete("workspace/doc.pdf")
+        assert moves[-1].startswith("__staged_delete__/")
+        assert moves[-1].endswith("/workspace/doc.pdf")
+
+
+def test_hosted_delete_never_ignores_rejected_original_move():
+    def opener(request, timeout):
+        assert request.full_url.endswith("/object/move")
+        raise HTTPError(request.full_url, 400, "rejected", {}, BytesIO())
+
+    storage = SupabaseDocumentStorage(hosted_settings(), opener=opener)
+    with pytest.raises(DocumentStorageError):
+        storage.stage_delete("workspace/doc.pdf")
+
+
+@pytest.mark.parametrize("status", [403, 500, None])
+def test_optional_move_failure_restores_in_reverse_order_without_listing(status):
+    moves = []
+
+    def opener(request, timeout):
+        assert request.full_url.endswith("/object/move")
+        body = json.loads(request.data)
+        moves.append((body["sourceKey"], body["destinationKey"]))
+        if len(moves) == 3:
+            if status is None:
+                raise TimeoutError()
+            raise HTTPError(request.full_url, status, "failed", {}, BytesIO())
+        return _Response(b"{}")
+
+    storage = SupabaseDocumentStorage(hosted_settings(), opener=opener)
+    with pytest.raises(DocumentStorageError):
+        storage.stage_delete("workspace/doc.pdf")
+    assert moves[3:] == [(dest, src) for src, dest in reversed(moves[:2])]

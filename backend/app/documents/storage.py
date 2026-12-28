@@ -20,6 +20,10 @@ class DocumentStorageError(RuntimeError):
     """Raised when a private document storage operation fails."""
 
 
+class _MoveRejected(DocumentStorageError):
+    """Storage rejected an object move with HTTP 400."""
+
+
 class StorageCleanupError(DocumentStorageError):
     """Raised when stored files cannot be safely reconciled with database state."""
 
@@ -369,7 +373,13 @@ class SupabaseDocumentStorage:
                 self._sources_key(original_path),
             ):
                 staged_key = staged_prefix + key
-                if not self._move(key, staged_key):
+                try:
+                    if not self._move(key, staged_key):
+                        continue
+                except _MoveRejected:
+                    # Failed extraction can leave only the uploaded original.
+                    if key == original_path or not self._confirmed_absent(key):
+                        raise
                     continue
                 moved.append((key, staged_key))
         except DocumentStorageError:
@@ -469,6 +479,8 @@ class SupabaseDocumentStorage:
             with self._opener(request, timeout=20) as response:
                 return response.read()
         except HTTPError as exc:
+            if path == "object/move" and exc.code == 400:
+                raise _MoveRejected("Supabase Storage rejected object move") from None
             if allow_missing and exc.code == 404:
                 return None
             raise DocumentStorageError(
@@ -523,6 +535,21 @@ class SupabaseDocumentStorage:
             allow_missing=True,
         )
         return result is not None
+
+    def _confirmed_absent(self, key: str) -> bool:
+        path = PurePosixPath(key)
+        data = self._request(
+            "POST",
+            f"object/list/{quote(self.bucket, safe='')}",
+            body=json.dumps(
+                {"prefix": path.parent.as_posix(), "search": path.name, "limit": 1}
+            ).encode("utf-8"),
+            content_type="application/json",
+        )
+        try:
+            return json.loads(data or b"null") == []
+        except (ValueError, RecursionError):
+            return False
 
     def _list(self, prefix: str, *, limit: int, offset: int) -> list[dict[str, object]]:
         data = self._request(
