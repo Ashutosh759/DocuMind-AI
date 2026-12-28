@@ -367,3 +367,34 @@ def test_hosted_api_requires_bearer_and_isolates_anonymous_workspaces(engine) ->
     )
     assert visible_to_other.status_code == 200
     assert visible_to_other.json()["items"] == []
+
+
+def test_hosted_worker_claims_renews_and_completes_for_owner(engine, session, monkeypatch):
+    from types import SimpleNamespace
+
+    from app.db.database import create_session_factory
+    from app.ingestion.indexing import DocumentIndexingService
+    from app.worker import JobWorker
+    from tests.conftest import create_document, create_workspace
+
+    worker = JobWorker(create_session_factory(engine), settings=hosted_settings())
+    assert worker.run_once() is False
+    owner = create_workspace(session)
+    scope = WorkspaceScope(workspace_id=owner.id)
+    document = create_document(session, owner.id)
+    repository = JobRepository(session, scope)
+    job = repository.enqueue_document_index(document.id)
+    session.commit()
+
+    def index(service, document_id):
+        assert service.workspace_resolver.resolve(service.session) == scope
+        assert service.lease_guard()
+        return SimpleNamespace(
+            document_id=document_id, chunk_count=1, embedding_model="fake", elapsed_ms=1
+        )
+
+    monkeypatch.setattr(DocumentIndexingService, "index_document", index)
+    assert worker.run_once() is True
+    session.refresh(job)
+    assert job.status == "succeeded"
+    assert job.workspace_id == owner.id

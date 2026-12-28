@@ -34,7 +34,7 @@ class JobWorker:
         with self.session_factory() as session:
             with session.begin():
                 scope = (
-                    WorkspaceScope(LOCAL_WORKSPACE_ID)
+                    WorkspaceScope(workspace_id=LOCAL_WORKSPACE_ID)
                     if self.settings.runtime_mode == "hosted_demo"
                     else self.workspace_resolver.resolve(session)
                 )
@@ -100,7 +100,7 @@ class JobWorker:
         workspace_id: UUID,
     ) -> dict:
         scope_resolver = (
-            FixedWorkspaceResolver(WorkspaceScope(workspace_id))
+            FixedWorkspaceResolver(WorkspaceScope(workspace_id=workspace_id))
             if self.settings.runtime_mode == "hosted_demo"
             else LocalWorkspaceResolver()
         )
@@ -134,7 +134,7 @@ class JobWorker:
     def _extend_job_lease(self, job_id: UUID, workspace_id: UUID) -> bool:
         with self.session_factory() as session:
             with session.begin():
-                scope = WorkspaceScope(workspace_id)
+                scope = WorkspaceScope(workspace_id=workspace_id)
                 return JobRepository(session, scope).renew_lease(
                     job_id,
                     worker_id=self.worker_id,
@@ -147,7 +147,7 @@ class JobWorker:
             try:
                 with self.session_factory() as session:
                     with session.begin():
-                        scope = WorkspaceScope(workspace_id)
+                        scope = WorkspaceScope(workspace_id=workspace_id)
                         renewed = JobRepository(session, scope).renew_lease(
                             job_id,
                             worker_id=self.worker_id,
@@ -162,7 +162,7 @@ class JobWorker:
     def _complete_job(self, job_id: UUID, workspace_id: UUID, result: dict) -> None:
         with self.session_factory() as session:
             with session.begin():
-                scope = WorkspaceScope(workspace_id)
+                scope = WorkspaceScope(workspace_id=workspace_id)
                 JobRepository(session, scope).complete(
                     job_id,
                     worker_id=self.worker_id,
@@ -177,7 +177,7 @@ class JobWorker:
         )
         with self.session_factory() as session:
             with session.begin():
-                scope = WorkspaceScope(workspace_id)
+                scope = WorkspaceScope(workspace_id=workspace_id)
                 JobRepository(session, scope).fail(
                     job_id,
                     worker_id=self.worker_id,
