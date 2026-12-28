@@ -14,7 +14,7 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useOutletContext } from "react-router-dom";
 import { ApiError, api, assertResponse, errorMessage } from "../api/client";
 import type {
   ChatResponse,
@@ -68,6 +68,7 @@ function makeMessage(conversationId: string, role: Message["role"], content: str
 }
 
 export function ChatPage() {
+  const refreshLimits = useOutletContext<() => void>();
   const { conversationId } = useParams();
   const navigate = useNavigate();
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -276,6 +277,7 @@ export function ChatPage() {
     } finally {
       controllerRef.current = null;
       setStreaming(false);
+      refreshLimits();
       setStatus("");
       await refreshMessages();
     }

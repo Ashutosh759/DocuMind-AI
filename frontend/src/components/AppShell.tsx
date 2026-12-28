@@ -15,7 +15,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useReducer, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { api, errorMessage } from "../api/client";
 import type { PublicUsageLimits } from "../api/types";
@@ -41,6 +41,7 @@ export function AppShell() {
     "checking",
   );
   const [error, setError] = useState("");
+  const [limitsRevision, refreshLimits] = useReducer((revision: number) => revision + 1, 0);
   const [limits, setLimits] = useState<PublicUsageLimits>();
   const [limitsUnavailable, setLimitsUnavailable] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -69,13 +70,21 @@ export function AppShell() {
     if (!runtimeConfig.hosted) return;
     let active = true;
     void api.usageLimits().then(
-      (value) => active && setLimits(value),
-      () => active && setLimitsUnavailable(true),
+      (value) => {
+        if (!active) return;
+        setLimits(value);
+        setLimitsUnavailable(false);
+      },
+      () => {
+        if (!active) return;
+        setLimits(undefined);
+        setLimitsUnavailable(true);
+      },
     );
     return () => {
       active = false;
     };
-  }, []);
+  }, [limitsRevision]);
 
   function toggleCollapsed() {
     setCollapsed((value) => {
@@ -273,7 +282,7 @@ export function AppShell() {
               </IconButton>
             </div>
           )}
-          <Outlet />
+          <Outlet context={refreshLimits} />
         </main>
       </div>
     </div>

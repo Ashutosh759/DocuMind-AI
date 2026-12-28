@@ -12,7 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useOutletContext } from "react-router-dom";
 import { api, errorMessage } from "../api/client";
 import type { Collection, CollectionDetail, Document, DocumentDetail, Job } from "../api/types";
 import {
@@ -31,6 +31,7 @@ import {
 const allowedTypes = ".pdf,.docx,.html,.htm,.md,.markdown";
 
 export function DocumentsPage() {
+  const refreshLimits = useOutletContext<() => void>();
   const [documents, setDocuments] = useState<Document[]>([]);
   const [total, setTotal] = useState(0);
   const [jobs, setJobs] = useState<Job[]>([]);
@@ -111,6 +112,7 @@ export function DocumentsPage() {
     setNotice("");
     try {
       const document = await api.upload(file);
+      refreshLimits();
       setNotice(`${document.original_filename} was extracted and is ready to index.`);
       await load();
       await openDetail(document.id);
@@ -167,6 +169,7 @@ export function DocumentsPage() {
     setError("");
     try {
       await api.deleteDocument(document.id);
+      refreshLimits();
       if (detail?.id === document.id) setDetail(undefined);
       setNotice("Document deleted.");
       await load();
