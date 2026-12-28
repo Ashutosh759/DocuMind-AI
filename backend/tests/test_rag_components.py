@@ -21,6 +21,7 @@ from app.generation.providers import (
     SYSTEM_INSTRUCTIONS,
 )
 from app.ingestion.chunking import DocumentChunker
+from app.rag.service import RAGService, ValidatedCitation
 from app.retrieval.types import RetrievedChunk
 
 
@@ -134,6 +135,42 @@ def test_generation_provider_parses_structured_output_and_real_usage_counts() ->
     assert output.citation_ids == ("S1",)
     assert output.input_tokens == 23
     assert output.output_tokens == 7
+
+
+def _completion(content: str) -> bytes:
+    return json.dumps({"choices": [{"message": {"content": content}}]}).encode()
+
+
+@pytest.mark.parametrize("label", ["json", "JSON", ""])
+@pytest.mark.parametrize("ids", [["S1"], ["S1", "S99"]])
+def test_hosted_fenced_answer_validates_all_sources(label: str, ids: list[str]) -> None:
+    body = json.dumps({"answer": "Blue", "citations": ids})
+    response = _completion(f" ```{label}\r\n{body}\r\n```\n")
+    output = OpenAICompatibleProvider._parse_response(response, require_json=True)
+    assert output.answer == "Blue"
+    assert output.citation_ids == tuple(ids)
+    source = ValidatedCitation("S1", uuid4(), uuid4(), "atlas.md", None, None, "Blue")
+    refs, _, rejected = RAGService._validate_generated_citations(output, {"S1": source})
+    assert rejected == ("S99" in ids)
+    assert refs == ([] if rejected else [source])
+
+
+@pytest.mark.parametrize("content", [
+    '{"answer":"Blue [S1]",',
+    '```json\n{"answer":"Blue [S1]",}\n```',
+    '```json\n{"answer":"Blue [S1]","citations":[1]}\n```',
+    'Example:\n```json\n{"answer":"Blue [S1]","citations":["S1"]}\n```',
+])
+def test_hosted_invalid_structure_cannot_fall_back_to_inline_citations(content: str) -> None:
+    with pytest.raises(GenerationError):
+        OpenAICompatibleProvider._parse_response(_completion(content), require_json=True)
+
+
+def test_local_fenced_content_keeps_plain_text_behavior() -> None:
+    content = '```json\n{"answer":"Blue [S1]","citations":["S2"]}\n```'
+    output = OpenAICompatibleProvider._parse_response(_completion(content))
+    assert output.answer == content
+    assert output.citation_ids == ("S1",)
 
 
 def test_generation_provider_retries_transient_errors_and_sends_secret_header() -> None:

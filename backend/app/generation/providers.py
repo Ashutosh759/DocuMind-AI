@@ -204,7 +204,9 @@ class OpenAICompatibleProvider:
                     timeout=self.settings.llm_timeout_seconds,
                 ) as response:
                     response_body = response.read()
-                return self._parse_response(response_body)
+                return self._parse_response(
+                    response_body, require_json=self.settings.runtime_mode == "hosted_demo"
+                )
             except HTTPError as exc:
                 if exc.code not in {408, 409, 429, 500, 502, 503, 504}:
                     raise GenerationError(
@@ -371,7 +373,9 @@ class OpenAICompatibleProvider:
             )
 
     @staticmethod
-    def _parse_response(response_body: bytes) -> GenerationOutput:
+    def _parse_response(
+        response_body: bytes, *, require_json: bool = False
+    ) -> GenerationOutput:
         try:
             response_data = json.loads(response_body)
             content = response_data["choices"][0]["message"]["content"]
@@ -382,6 +386,7 @@ class OpenAICompatibleProvider:
             completion_tokens = usage.get("completion_tokens")
             return _parse_generation_content(
                 content,
+                require_json=require_json,
                 input_tokens=prompt_tokens if isinstance(prompt_tokens, int) else None,
                 output_tokens=(
                     completion_tokens if isinstance(completion_tokens, int) else None
@@ -396,7 +401,15 @@ def _parse_generation_content(
     *,
     input_tokens: int | None = None,
     output_tokens: int | None = None,
+    require_json: bool = False,
 ) -> GenerationOutput:
+    if require_json:
+        # Hosted synchronous answers may wrap the entire JSON object in Markdown.
+        fence = re.fullmatch(
+            r"```(?:json)?[ \t]*\r?\n(.*?)\r?\n```", content.strip(), re.I | re.S
+        )
+        if fence:
+            content = fence.group(1)
     try:
         structured = json.loads(content)
     except json.JSONDecodeError:
@@ -413,6 +426,8 @@ def _parse_generation_content(
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,
             )
+    if require_json:
+        raise GenerationError("Expected a structured JSON answer with citations")
     citation_ids = tuple(re.findall(r"\[(S\d+)\]", content))
     return GenerationOutput(
         answer=content.strip(),
