@@ -1,10 +1,14 @@
 # DocuMind AI local demo
 
-This directory contains the local demo scripts, synthetic source corpus, genuine UI screenshots and recording outputs. The application is unauthenticated and must remain private and loopback-bound.
+[Open the hosted demo](https://documind-ai-eta-mocha.vercel.app) without installing anything. Use only non-sensitive files. The [public limits](../README.md#public-limits) apply there.
+
+This guide reproduces the local workflow shown in the v1.0.0 recordings. Local mode uses a single workspace and an unauthenticated loopback API. The hosted service has a separate database, storage and identity boundary.
 
 ## Prerequisites and startup
 
-The full demo uses Python 3.11+, `uv`, Node/npm, Docker and Ollama. The startup script runs PostgreSQL/pgvector in Docker on loopback, downloads `qwen2.5:1.5b` through Ollama when absent, checks/loads MiniLM embeddings, applies migrations, provisions the default workspace, and starts the worker, API and Vite frontend. First-time model downloads can be large and require network access.
+Start Docker first. Use a fresh checkout with local defaults and no hosted credentials. If a moved checkout reports a bad interpreter for Alembic or Uvicorn, its virtual environment may contain absolute paths to the previous location. Run the setup below in a fresh checkout to keep existing data intact.
+
+The full demo uses Python 3.11+, `uv`, Node.js 24 with npm, Docker and Ollama. The startup script runs PostgreSQL/pgvector in Docker on loopback, downloads `qwen2.5:1.5b` through Ollama when absent, checks/loads MiniLM embeddings, applies migrations, provisions the default workspace, and starts the worker, API and Vite frontend. First-time model downloads can be large and require network access.
 
 ```sh
 cd backend
@@ -15,7 +19,7 @@ cd ..
 ./demo/run-demo.sh
 ```
 
-Open `http://127.0.0.1:5173`; API health is at `http://127.0.0.1:8000/health/ready`. Stop with:
+Open `http://127.0.0.1:5173` and check readiness at `http://127.0.0.1:8000/health/ready`. Stop the demo with the following command.
 
 ```sh
 ./demo/stop-demo.sh
@@ -25,7 +29,7 @@ The database and uploads under ignored `demo/local-data/` are preserved when the
 
 ## Recorded workflow
 
-The original local browser capture demonstrates the workspace overview; PDF, DOCX, HTML and Markdown uploads; background extraction/indexing; collection management; persisted multi-document answers and citations; an opened evidence passage; a live follow-up; an unsupported question; evaluation and usage pages; and a mobile viewport. The recordings show genuine application responses and actual evaluation outcomes. They were not recreated for publication preparation.
+The original local browser capture demonstrates the workspace overview; PDF, DOCX, HTML and Markdown uploads; synchronous extraction and background indexing; collection management; persisted multi-document answers and citations; an opened evidence passage; a live follow-up; an unsupported question; evaluation and usage pages; and a mobile viewport. The recordings show genuine application responses and actual evaluation outcomes. They were not recreated for publication preparation.
 
 The recordings under `demo/.runtime/` are source material. `documind-full-demo.mp4` is the earlier combined export and `documind-short-demo.mp4` is its older 75-second cut. The newer edits are:
 
@@ -47,7 +51,7 @@ The bundled `synthetic-v1` run contains three supported cases and one unsupporte
 
 ## Screenshots and source documents
 
-The eight selected genuine screenshots used by the README and portfolio page are committed from `frontend/public/demo/screenshots/`. The original captures and other screenshots in `demo/screenshots/` remain available locally and are excluded from ordinary commits. The recording scripts write screenshot outputs to that local directory.
+The eight selected genuine screenshots used by the README and portfolio page are committed from `frontend/public/demo/screenshots/`. Keep extra captures in `demo/screenshots/` out of commits. The recording scripts write screenshot outputs to that local directory.
 
 `demo/sample-documents/` contains fictional restoration-trial and policy/archive examples in PDF, DOCX, HTML and Markdown. These are synthetic and must not be represented as real research or policy.
 
@@ -59,4 +63,4 @@ The recorded scripts can alter local demo state when run: collection and upload 
 
 ## Safety and limitations
 
-The API has no authentication or authorization. Workspace scoping does not establish caller identity. Do not expose the API, tunnel it to a public host, or upload confidential documents. OCR, durable hosted object storage and authenticated public deployment are not implemented. See the [README](../README.md), [architecture](../docs/architecture.md) and [validation report](../docs/runtime-validation-report.md) for the broader boundaries and historical validation checkpoints.
+Keep the local API private. Do not expose it through a public tunnel. Neither mode performs OCR. The hosted demo uses Supabase anonymous authentication and private storage, Cloudflare inference and a worker inside the Render service. It disables local evaluation controls, Redis and reranking. See [architecture](../docs/architecture.md) and the [validation report](../docs/runtime-validation-report.md) for details.

@@ -1,92 +1,77 @@
 # DocuMind AI architecture
 
-DocuMind is a local, single-user document-research MVP. Its API has no authentication or authorization; workspace scoping protects data relationships inside the application but does not identify callers. Keep the services on loopback and do not expose the backend publicly.
+[Try the public demo](https://documind-ai-eta-mocha.vercel.app) or [run the local demo](../demo/DEMO.md). Both modes use React, TypeScript and Vite in the browser, FastAPI and SQLAlchemy on the server, and PostgreSQL with pgvector for retrieval. The key differences are who can access a workspace and where processing happens.
 
-## System diagram
+| Component | Hosted portfolio demo | Local workflow shown in v1.0.0 |
+|---|---|---|
+| Browser and API | Vercel and Render | Vite and Uvicorn on loopback |
+| Identity | Supabase anonymous Auth with Cloudflare Turnstile | Fixed single workspace, no caller authentication |
+| Database | Supabase PostgreSQL with pgvector | Docker PostgreSQL with pgvector |
+| Files | Private Supabase Storage | Local filesystem |
+| Job runner | Worker thread inside the Render web service | Separate worker process |
+| Embeddings | Workers AI BGE Small EN v1.5, 384 dimensions | Sentence Transformers MiniLM L6 v2, 384 dimensions |
+| Generation | Workers AI Gemma 4 26B A4B via the OpenAI-compatible adapter | Qwen 2.5 1.5B via Ollama |
+| Optional components | Redis and cross-encoder reranking disabled | Optional Redis query-embedding cache, reranking and OTLP export |
+
+## Hosted request path
 
 ```mermaid
-flowchart LR
-  Browser[React + TypeScript] -->|REST / POST SSE| API[FastAPI API]
-  API --> Resolve[Fixed local workspace resolver]
-  API --> Upload[Document API]
-  Upload --> Validate[Size, extension, MIME and parser checks]
-  Validate --> Extract[PDF / DOCX / HTML / Markdown extraction]
-  Extract --> LocalFiles[(Private local original, text, source-span files)]
-  API --> JobAPI[Job and evaluation APIs]
-  JobAPI --> Queue[(PostgreSQL job rows)]
-  Worker[Separate worker] -->|SKIP LOCKED, leases, retries| Queue
-  Worker --> Index[Indexing service]
-  Index --> Chunk[Stable chunks + source offsets]
-  LocalFiles --> Chunk
-  Chunk --> Embed[Sentence Transformers adapter]
-  Embed --> DB[(PostgreSQL + pgvector)]
-  API --> RAG[RAG service]
-  RAG --> DB
-  RAG --> Vector[Cosine vector retrieval]
-  RAG --> BM25[Bounded Okapi BM25]
-  Vector --> RRF[Reciprocal Rank Fusion]
-  BM25 --> RRF
-  RRF --> Rerank[Optional cross-encoder]
-  Rerank --> Context[Deduplicated token-budgeted context]
-  Context --> Precheck[Revalidate selected sources]
-  Precheck --> LLM[OpenAI-compatible generation adapter]
-  LLM --> Citations[Validate returned citation IDs]
-  Citations --> API
-  API --> ChatDB[(Persisted messages, citations, usage)]
-  RAG -. optional .-> Redis[(Redis query-embedding cache)]
+flowchart TD
+  UI[Vercel browser app] -->|Turnstile challenge| Auth[Supabase anonymous Auth]
+  Auth -->|Session| UI
+  UI -->|REST and POST SSE| API[Render FastAPI]
+  API --> Scope[Verify bearer token and resolve workspace]
+  Scope --> Files[Private objects]
+  Scope --> DB[(PostgreSQL and pgvector)]
+  Worker[Render worker thread] -->|Lease indexing job| DB
+  Worker -->|Read extraction| Files
+  Worker -->|Embed chunks| CF[Cloudflare Workers AI]
+  Scope --> Search[Vector and BM25 retrieval]
+  Search --> DB
+  Search -->|Embed query| CF
+  Search --> Context[Rank fusion and bounded context]
+  Context -->|Generate| CF
+  CF --> Validate[Check citation IDs against selected evidence]
+  Validate -->|Save chat turn| DB
+  Validate --> API
+  Cron[Vercel Cron] --> Function[Protected Vercel function]
+  Function -->|Authenticated cleanup| API
 ```
 
-The static portfolio route is a frontend preview; it does not connect to an online backend. The functional application is run locally with the scripts in `demo/`.
+### Identity and data access
 
-## Components and data flow
+The browser uses Supabase for sign-in. FastAPI validates the bearer token and resolves the workspace from the verified identity. Losing the anonymous session can prevent access to that workspace. CORS restricts browser requests to the configured frontend origin. Authorization still applies to requests made outside a browser.
 
-### Ingestion and indexing
+Repositories scope queries to the workspace. Composite keys and foreign keys constrain relationships across documents, collections, chunks, conversations, citations and jobs. The hosted database uses a TLS-verified session pooler. Alembic revision `public_demo_0003` enables row-level security on application tables and revokes direct table and sequence privileges from the browser roles. Storage credentials remain on the server.
 
-1. The document API validates size, extension, declared MIME type and parsed content. The configured default maximum upload size is 20 MiB. OCR is not implemented.
-2. PDF, DOCX, HTML and Markdown are converted to text. The original, extracted text and source spans are stored as private local files; upload extraction is synchronous.
-3. Indexing is queued as a PostgreSQL-backed job. A separate worker claims work with `FOR UPDATE SKIP LOCKED`, leases, heartbeats and retries.
-4. The indexing service chunks text with stable IDs and source metadata, computes embeddings outside write transactions, then atomically replaces chunks and marks the document ready. A per-document lock is shared with deletion. Failed indexing retains the original and extraction for retry.
+### Ingestion, jobs and deletion
 
-### Retrieval and generation
+1. FastAPI validates file size, extension and media type. It extracts PDF, DOCX, HTML or Markdown text synchronously, without OCR. An extraction failure can leave a saved original that still counts toward the workspace limit.
+2. Indexing creates a PostgreSQL job. The worker claims jobs with `FOR UPDATE SKIP LOCKED`, retains the owner's workspace, renews leases and retries eligible failures. A sleeping free instance pauses processing. Durable job rows allow recovery after it wakes.
+3. The worker builds stable chunks with source offsets and computes embeddings outside write transactions. It publishes replacement chunks atomically. Hosted mode limits a document to 500 chunks and an embedding batch to 16.
+4. Deletion locks the document and stages files before committing the database change. A rollback attempts to restore staged objects. If Supabase rejects a move with HTTP 400 for optional extraction output, the adapter checks the workspace directory for that filename. Only a successful empty listing permits skipping it. A rejected original move, permission failure, invalid listing or network failure propagates. After commit, the service removes staged objects.
 
-- Vector retrieval uses PostgreSQL pgvector cosine search. Lexical retrieval is an application-side Okapi BM25 implementation over the bounded workspace/filter-scoped corpus; its default cap is 10,000 chunks and an over-cap request fails rather than silently truncating the corpus.
-- Hybrid mode fuses vector and BM25 ranks with Reciprocal Rank Fusion (default constant 60). A bounded cross-encoder may rerank the fused candidates; it is disabled by default.
-- The context builder deduplicates passages and respects a token budget. Selected sources are reloaded through scoped repositories before generation. Returned citation IDs are checked against those sources before a response is accepted.
-- The local demo used `sentence-transformers/all-MiniLM-L6-v2` (384 dimensions) for embeddings and Qwen 2.5 1.5B through Ollama for generation. An OpenAI-compatible adapter supports configured endpoints; hosted inference was not used in the recorded demo.
+### Retrieval and answers
 
-### Persistence and boundaries
+Vector search uses pgvector cosine distance. Okapi BM25 runs over a bounded corpus within the same workspace and document or collection filters. Both paths exclude expired documents. Reciprocal Rank Fusion combines ranked candidates. Local deployments may enable cross-encoder reranking. Equal vector dimensions do not make different embedding models interchangeable. Reindex if changing models.
 
-SQLAlchemy models and Alembic migrations define workspaces, collections, documents, collection membership, chunks/vectors, jobs, conversations/messages, citations, usage events and evaluation runs/results. Composite keys and foreign keys enforce same-workspace relationships. Repository queries apply workspace scope; the scope resolver uses the fixed local workspace and accepts no client-provided workspace ID.
+The service deduplicates passages, limits context and rechecks sources before generation. Hosted context is capped at 2,000 estimated tokens and output at 512 tokens. Answers can abstain when evidence is insufficient. Citation IDs must refer to the selected sources, but this cannot prove that a passage entails an answer. Open the citation and check the text.
 
-Conversations persist messages, validated citations and provider-reported token usage. Chat uses POST-based Server-Sent Events; interim token events are provisional and the final completion is canonical. A database lease serializes turns per conversation. Estimated cost remains null when no verified pricing is configured.
+A conversation lease serializes turns. POST-based Server-Sent Events carry progress and completion. Treat interim text as provisional. The completed answer and saved citations are the durable result.
 
-Redis query-embedding caching and OpenTelemetry export are optional and disabled by default. They are implemented integration points, not requirements for the local run described below.
+### Budgets and retention
 
-## Technology
+The [public limits](../README.md#public-limits) are enforced on the server. Usage reservations use UTC dates. The UI fetches server values after document requests and chat streams settle, including failure paths. A question can consume quota even if no supported answer is found.
 
-| Area | Technology |
-|---|---|
-| Frontend | React, TypeScript, Vite, React Router, Tailwind CSS |
-| API and worker | Python, FastAPI, Pydantic Settings, SQLAlchemy, Alembic, Uvicorn |
-| Database and queue | PostgreSQL 15+ with pgvector; durable job rows and leases |
-| Embeddings | Sentence Transformers; 384-dimensional MiniLM in the recorded demo |
-| Generation | OpenAI-compatible adapter; local Ollama/Qwen in the recorded demo |
-| Optional integrations | Redis embedding cache, OpenTelemetry/OTLP, cross-encoder reranking |
-| Tests | pytest, SQLite-based tests, opt-in isolated PostgreSQL/Redis integration tests |
+The [configuration template](../.env.example) sets shared defaults of 5 uploads and 25 MiB uploaded per UTC day, 500 MiB of tracked original file sizes and 50,000 estimated daily inference units. These internal units differ from Cloudflare neurons. The default maximum question length is 2,000 characters. Provider limits and shared budgets can block requests before an individual workspace reaches its limit.
 
-## Validation checkpoints
+After 72 hours, document access and retrieval expire. Vercel schedules [the cleanup function](../frontend/api/cleanup-expired.ts) daily at 04:20 UTC. It checks the cron bearer credential and uses a separate server credential to call the backend over HTTPS. Each invocation requests at most five expired documents. Delays, failures and backlogs can extend physical retention. This process does not guarantee removal of chat history, anonymous identities or workspace metadata.
 
-The detailed Phase 5 validation report records a historical run of 86 passing tests against disposable PostgreSQL 15.20/pgvector 1.0.0 and Redis 7.4.12, plus migration, API and worker checks. The Phase 6 frontend typecheck/build and route smoke were also recorded as passed. These are dated checkpoints, not claims that those commands were rerun during the current publication-preparation work.
+## Deployment and maintenance
 
-A later local demo exercised upload and indexing, persisted multi-document chat with citations, a live follow-up response, vector/BM25/hybrid API calls, a synthetic evaluation, usage reporting and the mobile overview. It used real local MiniLM embeddings and Qwen generation with reranking disabled. The supported synthetic evaluation cases scored hit rate, recall@5, MRR and nDCG@5 of 1.0, precision@5 of 0.2 and mean answer-token F1 around 0.857. The dataset has three supported cases and one unsupported case; the original unsupported evaluation response was incorrect. These small synthetic results do not measure general answer quality. A targeted unmatched-name regression was later added, but it is not a semantic entailment verifier.
+- **Frontend.** Build the `frontend/` project on Vercel. Use [the browser configuration template](../frontend/.env.example) and set the runtime to `hosted_demo`. Only public values belong in `VITE_` variables. Keep cleanup credentials in the function environment. [Vercel configuration](../frontend/vercel.json) defines the daily schedule and browser route fallback.
+- **Backend.** Use the hosted settings in [the backend template](../.env.example) with the [web start command](../backend/Procfile). Enable the in-process worker. Keep Supabase credentials and the Workers AI token server-side. Use a dedicated database and review migrations before applying them, especially revocations in the public schema.
+- **Availability.** Check [liveness](https://documind-ai-api-jq4x.onrender.com/health/live) and [readiness](https://documind-ai-api-jq4x.onrender.com/health/ready) after allowing for a Render cold start. If only readiness fails, check database availability, TLS and the migration head. For sign-in failures, check the Turnstile hostname, Supabase Auth and allowed frontend origin. For queued work, inspect job leases and worker logs.
+- **Free-tier operation.** Review dashboard usage, Supabase inactivity and storage notices, Workers AI allowance and cleanup results. Check for growing anonymous identities and metadata. Rotate a credential if compromised or overprivileged, update affected server settings and verify the deployment. Never publish secrets or paste raw logs into issues.
 
-## Limitations and deployment boundary
-
-- No caller authentication or authorization; local workspace isolation is not identity verification.
-- One local workspace, local filesystem storage, no OCR and no production object-storage adapter.
-- No verified public backend deployment, authentication, durable hosted storage or production worker setup.
-- The recorded small-model output was variable. Citation-ID validation does not prove that evidence entails an answer.
-- Faithfulness/correctness are not scored by the synthetic evaluation. Answer-token F1 is lexical overlap, not semantic correctness.
-- The local demo does not demonstrate optional Redis, OTLP or reranking paths.
-
-See [README.md](../README.md) for setup and the current project overview, and [runtime-validation-report.md](runtime-validation-report.md) for historical test details.
+See [runtime validation](runtime-validation-report.md) for measured results, reporting windows and unverified behavior.
